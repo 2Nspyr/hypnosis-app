@@ -169,6 +169,24 @@ progress::-webkit-progress-value{background:linear-gradient(90deg,#ee0074,#ff4da
 .drag-handle:hover{opacity:1}
 .track-row.drag-over{border-top:2px solid var(--pink)}
 .track-row.dragging{opacity:0.35}
+/* Collapsible sections + search */
+.cat-heading{cursor:pointer;user-select:none}
+.cat-heading:hover .cat-label{color:var(--pink-light)}
+.cat-chev{display:inline-block;font-size:10px;margin-right:8px;transition:transform .2s;color:var(--muted)}
+.cat-chev.open{transform:rotate(90deg)}
+.cat-count{color:var(--muted);font-weight:400;letter-spacing:0.04em}
+.card-toggle{cursor:pointer;user-select:none;display:flex;align-items:center}
+.card-toggle:hover{color:var(--pink-light)}
+.card-toggle + .card-body{margin-top:0}
+.card.closed h3{margin-bottom:0}
+.card.closed .card-body{display:none}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
+.toolbar h3{margin-bottom:0;margin-right:auto}
+input[type=search]{background:#1c0028;border:1px solid var(--border);border-radius:8px;color:var(--text);padding:10px 14px;font-size:14px;outline:none;transition:.2s;font-family:inherit;min-width:240px;flex:1;max-width:360px}
+input[type=search]:focus{border-color:var(--pink);box-shadow:0 0 0 2px rgba(238,0,116,0.12)}
+input[type=search]::placeholder{color:var(--muted);opacity:0.7}
+.search-note{font-size:13px;color:var(--muted);margin-bottom:10px;min-height:0}
+mark{background:rgba(238,0,116,0.3);color:var(--text);border-radius:3px;padding:0 2px}
 </style>
 </head>
 <body>
@@ -198,9 +216,10 @@ progress::-webkit-progress-value{background:linear-gradient(90deg,#ee0074,#ff4da
   <div id="page-library" class="page active">
     <div class="page-title">Audio Library</div>
     <p class="page-sub">Upload and manage your hypnosis recordings</p>
-    <div class="card">
-      <h3>Upload Audio</h3>
-      <div class="form-row">
+    <div class="card" id="card-upload">
+      <h3 class="card-toggle" onclick="toggleCard('upload')"><span class="cat-chev open" id="cardchev-upload">▶</span>Upload Audio</h3>
+      <div class="card-body">
+      <div class="form-row" style="margin-top:16px">
         <input type="text" id="track-title" placeholder="Track title (optional)">
       </div>
       <div class="drop-zone" id="drop-zone" onclick="document.getElementById('file-input').click()" style="margin-top:14px">
@@ -212,17 +231,26 @@ progress::-webkit-progress-value{background:linear-gradient(90deg,#ee0074,#ff4da
         <progress id="upload-bar" value="0" max="100"></progress>
         <p id="upload-msg" style="font-size:13px;color:var(--muted);margin-top:6px"></p>
       </div>
+      </div>
     </div>
-    <div class="card">
-      <h3>Categories</h3>
-      <div class="form-row" style="margin-bottom:14px">
+    <div class="card" id="card-categories">
+      <h3 class="card-toggle" onclick="toggleCard('categories')"><span class="cat-chev open" id="cardchev-categories">▶</span>Categories</h3>
+      <div class="card-body">
+      <div class="form-row" style="margin:16px 0 14px">
         <input type="text" id="cat-name-input" placeholder="New category name…">
         <button class="btn" onclick="createCategory()">Add Category</button>
       </div>
       <div id="cat-list"></div>
+      </div>
     </div>
     <div class="card">
-      <h3>All Tracks</h3>
+      <div class="toolbar">
+        <h3>All Tracks</h3>
+        <input type="search" id="track-search" placeholder="Search tracks…" oninput="trackQuery=this.value.trim();renderTracks()">
+        <button class="btn btn-sm btn-ghost" onclick="setAllCats(true)">Expand all</button>
+        <button class="btn btn-sm btn-ghost" onclick="setAllCats(false)">Collapse all</button>
+      </div>
+      <div class="search-note" id="track-search-note"></div>
       <div id="tracks-list"><p style="color:var(--muted);font-size:14px">Loading...</p></div>
     </div>
   </div>
@@ -238,6 +266,12 @@ progress::-webkit-progress-value{background:linear-gradient(90deg,#ee0074,#ff4da
         <button class="btn" onclick="createProgram()">Create Program</button>
       </div>
     </div>
+    <div class="toolbar">
+      <input type="search" id="prog-search" placeholder="Search programs or tracks inside them…" oninput="progQuery=this.value.trim();renderPrograms()">
+      <button class="btn btn-sm btn-ghost" onclick="setAllProgs(true)">Expand all</button>
+      <button class="btn btn-sm btn-ghost" onclick="setAllProgs(false)">Collapse all</button>
+    </div>
+    <div class="search-note" id="prog-search-note"></div>
     <div id="programs-list"><p style="color:var(--muted);font-size:14px">Loading...</p></div>
   </div>
 
@@ -270,13 +304,64 @@ async function loadTracks(){
   renderCategoryList();
   renderTracks();
 }
+// ── Collapse state & search (remembered in this browser) ───
+function lsGet(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
+function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
+const openCats=new Set(lsGet('bj_openCats',[]));
+const openProgs=new Set(lsGet('bj_openProgs',[]));
+const closedCards=new Set(lsGet('bj_closedCards',['categories']));
+let trackQuery='',progQuery='';
+
+function hl(s,q){
+  s=String(s==null?'':s);
+  if(!q)return esc(s);
+  const i=s.toLowerCase().indexOf(q.toLowerCase());
+  if(i<0)return esc(s);
+  return esc(s.slice(0,i))+'<mark>'+esc(s.slice(i,i+q.length))+'</mark>'+esc(s.slice(i+q.length));
+}
+function has(s,q){return String(s==null?'':s).toLowerCase().includes(q.toLowerCase());}
+
+function applyCardState(name){
+  const card=document.getElementById('card-'+name),chev=document.getElementById('cardchev-'+name);
+  if(!card)return;
+  const closed=closedCards.has(name);
+  card.classList.toggle('closed',closed);
+  if(chev)chev.classList.toggle('open',!closed);
+}
+function toggleCard(name){
+  if(closedCards.has(name))closedCards.delete(name);else closedCards.add(name);
+  lsSet('bj_closedCards',[...closedCards]);
+  applyCardState(name);
+}
+
+function toggleCat(id){
+  const body=document.getElementById('catbody-'+id),chev=document.getElementById('catchev-'+id);
+  if(!body)return;
+  const open=body.style.display!=='none';
+  body.style.display=open?'none':'block';
+  if(chev)chev.classList.toggle('open',!open);
+  if(open)openCats.delete(id);else openCats.add(id);
+  lsSet('bj_openCats',[...openCats]);
+}
+function setAllCats(open){
+  const ids=[...allCategories.map(c=>c.id),'__none'];
+  ids.forEach(id=>{if(open)openCats.add(id);else openCats.delete(id);});
+  lsSet('bj_openCats',[...openCats]);
+  document.querySelectorAll('[id^="catbody-"]').forEach(b=>b.style.display=open?'block':'none');
+  document.querySelectorAll('[id^="catchev-"]').forEach(c=>c.classList.toggle('open',open));
+}
+
 function renderTracks(){
   const el=document.getElementById('tracks-list');
+  const note=document.getElementById('track-search-note');
+  if(note)note.textContent='';
   if(!allTracks.length){el.innerHTML='<p style="color:var(--muted);font-size:14px">No tracks yet. Upload your first recording above.</p>';return;}
+  const q=trackQuery;
+  const matches=t=>!q||has(t.title,q)||has(t.filename,q);
   const trackRow=t=>`
     <div class="track-lib-row">
-      <div class="track-lib-title">${esc(t.title)}</div>
-      <div class="track-lib-file">${esc(t.filename)}</div>
+      <div class="track-lib-title">${hl(t.title,q)}</div>
+      <div class="track-lib-file">${hl(t.filename,q)}</div>
       <div class="track-lib-actions">
         <button class="btn btn-sm btn-ghost" onclick="toggleCategoryPicker('${t.id}')">Category ▾</button>
         <button class="btn btn-sm" onclick="toggleProgramPicker('${t.id}')">Add to Program ▾</button>
@@ -286,25 +371,36 @@ function renderTracks(){
       <div class="prog-picker" id="pp-${t.id}"></div>
       <div class="prog-picker" id="cp-${t.id}"></div>
     </div>`;
-  let html='';
+  const section=(id,name,all,actions)=>{
+    const shown=all.filter(matches);
+    if(!shown.length)return '';
+    const open=q?true:openCats.has(id);
+    const count=q?`${shown.length} of ${all.length}`:`${all.length}`;
+    return `<div class="cat-section">
+      <div class="cat-heading" onclick="toggleCat('${id}')">
+        <span class="cat-label"><span class="cat-chev${open?' open':''}" id="catchev-${id}">▶</span>${esc(name)} <span class="cat-count">(${count})</span></span>
+        ${actions?`<span class="cat-heading-actions" onclick="event.stopPropagation()">${actions}</span>`:''}
+      </div>
+      <div class="cat-body" id="catbody-${id}" style="display:${open?'block':'none'}">${shown.map(trackRow).join('')}</div>
+    </div>`;
+  };
+  let html='',total=0;
   allCategories.forEach(cat=>{
     const catTracks=allTracks.filter(t=>t.categoryId===cat.id);
     if(!catTracks.length)return;
-    html+=`<div class="cat-section">
-      <div class="cat-heading">
-        <span class="cat-label">${esc(cat.name)} (${catTracks.length})</span>
-        <span class="cat-heading-actions">
+    total+=catTracks.filter(matches).length;
+    html+=section(cat.id,cat.name,catTracks,`
           <button class="btn btn-sm btn-ghost" onclick="renameCategory('${cat.id}','${esc(cat.name)}')">✏ Rename</button>
-          <button class="btn btn-sm btn-ghost" onclick="deleteCategory('${cat.id}')">🗑 Delete</button>
-        </span>
-      </div>${catTracks.map(trackRow).join('')}</div>`;
+          <button class="btn btn-sm btn-ghost" onclick="deleteCategory('${cat.id}')">🗑 Delete</button>`);
   });
   const uncategorized=allTracks.filter(t=>!t.categoryId||!allCategories.find(c=>c.id===t.categoryId));
   if(uncategorized.length){
-    html+=`<div class="cat-section">
-      <div class="cat-heading"><span class="cat-label">Uncategorized (${uncategorized.length})</span></div>
-      ${uncategorized.map(trackRow).join('')}
-    </div>`;
+    total+=uncategorized.filter(matches).length;
+    html+=section('__none','Uncategorized',uncategorized,'');
+  }
+  if(q){
+    if(note)note.textContent=total?`${total} track${total!==1?'s':''} match "${q}"`:'';
+    if(!total)html=`<p style="color:var(--muted);font-size:14px">No tracks match "${esc(q)}".</p>`;
   }
   el.innerHTML=html;
 }
@@ -418,20 +514,30 @@ async function loadPrograms(){
 
 function renderPrograms(){
   const el=document.getElementById('programs-list');
+  const note=document.getElementById('prog-search-note');
+  if(note)note.textContent='';
   if(!allPrograms.length){
     el.innerHTML='<p style="color:var(--muted);font-size:14px">No programs yet. Create your first one above.</p>';
     return;
   }
   const tMap=Object.fromEntries(allTracks.map(t=>[t.id,t]));
-  el.innerHTML=allPrograms.map(pg=>{
+  const q=progQuery;
+  const shownProgs=allPrograms.filter(pg=>!q||has(pg.name,q)||(pg.trackIds||[]).some(tid=>tMap[tid]&&has(tMap[tid].title,q)));
+  if(q){
+    if(note)note.textContent=shownProgs.length?`${shownProgs.length} of ${allPrograms.length} programs match "${q}"`:'';
+    if(!shownProgs.length){el.innerHTML=`<p style="color:var(--muted);font-size:14px">No programs match "${esc(q)}".</p>`;return;}
+  }
+  el.innerHTML=shownProgs.map(pg=>{
     const link=HOST+'/listen/'+pg.token;
     const currentIds=pg.trackIds||[];
+    const trackHit=q&&!has(pg.name,q);
+    const open=openProgs.has(pg.id)||trackHit;
     const currentTracks=currentIds.map((tid,i)=>tMap[tid]?`
       <div class="track-row" draggable="true" data-prog="${pg.id}" data-tid="${tid}"
            ondragstart="dragStart(event)" ondragover="dragOver(event)" ondrop="dropTrack(event)" ondragleave="dragLeave(event)">
         <span style="display:flex;align-items:center">
           <span class="drag-handle">⠿</span>
-          <span class="track-num">${i+1}.</span>${esc(tMap[tid].title)}
+          <span class="track-num">${i+1}.</span>${hl(tMap[tid].title,q)}
         </span>
         <button class="btn btn-sm btn-ghost" onclick="removeTrack('${pg.id}','${tid}')">Remove</button>
       </div>`:'').join('');
@@ -439,8 +545,8 @@ function renderPrograms(){
       <div class="prog-card">
         <div class="prog-header">
           <span class="prog-name" id="prog-name-${pg.id}" onclick="toggleProgram('${pg.id}')">
-            <span class="prog-chevron" id="chev-${pg.id}">▶</span>
-            ${esc(pg.name)}
+            <span class="prog-chevron" id="chev-${pg.id}"${open?' style="transform:rotate(90deg)"':''}>▶</span>
+            ${hl(pg.name,q)}
             <span style="font-size:12px;color:var(--muted);font-weight:400">(${currentIds.length} track${currentIds.length!==1?'s':''})</span>
           </span>
           <div style="display:flex;gap:6px">
@@ -448,7 +554,7 @@ function renderPrograms(){
             <button class="btn btn-sm btn-danger" onclick="deleteProgram('${pg.id}')">Delete</button>
           </div>
         </div>
-        <div class="prog-body" id="body-${pg.id}">
+        <div class="prog-body" id="body-${pg.id}"${open?' style="display:block"':''}>
           <div class="prog-link-row">
             <div class="link-box" style="flex:1"><a href="${link}" target="_blank">${link}</a></div>
             <button class="btn btn-sm btn-ghost" onclick="copyLink('${link}')">Copy Link</button>
@@ -466,6 +572,14 @@ function toggleProgram(id){
   const open=body.style.display==='block';
   body.style.display=open?'none':'block';
   chev.style.transform=open?'':'rotate(90deg)';
+  if(open)openProgs.delete(id);else openProgs.add(id);
+  lsSet('bj_openProgs',[...openProgs]);
+}
+function setAllProgs(open){
+  allPrograms.forEach(pg=>{if(open)openProgs.add(pg.id);else openProgs.delete(pg.id);});
+  lsSet('bj_openProgs',[...openProgs]);
+  document.querySelectorAll('.prog-body').forEach(b=>b.style.display=open?'block':'none');
+  document.querySelectorAll('.prog-chevron').forEach(c=>c.style.transform=open?'rotate(90deg)':'');
 }
 
 async function createProgram(){
@@ -544,6 +658,7 @@ function copyLink(url){navigator.clipboard.writeText(url).then(()=>toast('Link c
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 
 // Init
+applyCardState('upload');applyCardState('categories');
 loadTracks();
 </script>
 </body>
@@ -974,6 +1089,11 @@ p{color:#c084a0;font-size:16px}
 </body>
 </html>
 """
+
+# App icon (home screen + lock screen artwork): reuse the logo already in the pages
+import re as _re
+_logo_match = _re.search(r"data:image/png;base64,([A-Za-z0-9+/=]+)", LOGIN_HTML)
+LOGO_PNG_B64 = _logo_match.group(1) if _logo_match else ""
 
 # ─────────────────────────────────────────────────────────────
 #  Database helpers
